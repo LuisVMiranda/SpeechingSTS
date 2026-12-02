@@ -6,6 +6,8 @@ use std::{
 };
 use url::Url;
 
+pub const GEMINI_MODEL: &str = "gemini-4-live";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthMode {
     Builtin,
@@ -77,7 +79,7 @@ impl Config {
             master_key,
             gemini_url,
             openai_url,
-            gemini_model: env_value("SPEECHING_GEMINI_MODEL", "gemini-3.8-live"),
+            gemini_model: env_value("SPEECHING_GEMINI_MODEL", GEMINI_MODEL),
             openai_model: env_value("SPEECHING_OPENAI_MODEL", "gpt-realtime-2.1"),
             max_sessions,
             cooldown_seconds,

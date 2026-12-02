@@ -428,7 +428,7 @@ async fn gemini_session_streams_audio_and_transcripts_through_a_mock_server() {
         let mut ws = accept_async(stream).await.unwrap();
         let setup: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(setup["setup"]["model"], "models/gemini-3.8-live");
+        assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
         ws.send(Message::Text(
             json!({"setupComplete": {}}).to_string().into(),
         ))

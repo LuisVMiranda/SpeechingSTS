@@ -108,7 +108,7 @@ The cooldown uses the direct peer IP by default. Behind a reverse proxy, this me
 | `SPEECHING_MAX_SESSIONS` | `8` | Maximum concurrent live relays, clamped to 1–64. |
 | `SPEECHING_COOLDOWN_SECONDS` | `300` | Failed-login cooldown, clamped to 30–86,400 seconds. |
 | `SPEECHING_GEMINI_URL` | Google Live WebSocket endpoint | Admin-controlled Gemini-compatible endpoint. |
-| `SPEECHING_GEMINI_MODEL` | `gemini-3.8-live` | Gemini Live model ID; choose one available to your account. |
+| `SPEECHING_GEMINI_MODEL` | `gemini-4-live` | Gemini Live model ID; choose one available to your account. An existing environment override remains in effect. |
 | `SPEECHING_OPENAI_URL` | `wss://api.openai.com/v1/realtime` | Admin-controlled OpenAI-compatible endpoint. |
 | `SPEECHING_OPENAI_MODEL` | `gpt-realtime-2.1` | OpenAI Realtime model ID; choose one available to your account. |
 

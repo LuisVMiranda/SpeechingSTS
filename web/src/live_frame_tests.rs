@@ -21,6 +21,7 @@ async fn connect_test_app(
     let mut config = (*state.config).clone();
     config.auth = AuthMode::Off;
     config.gemini_url = Url::parse(&format!("ws://{provider_address}/live")).unwrap();
+    config.gemini_model = crate::config::GEMINI_MODEL.into();
     state.config = Arc::new(config);
     let owner = crypto::owner_id("off", "guest");
     let key = crypto::seal(
@@ -75,7 +76,9 @@ async fn binary_google_frames_start_and_relay_the_conversation() {
     let provider = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        socket.next().await.unwrap().unwrap();
+        let setup: Value =
+            serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
         socket
             .send(Message::Binary(vec![0xff, 0x00].into()))
             .await

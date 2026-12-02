@@ -60,7 +60,7 @@ test('a mock live session configures voice and transcripts, sends audio, and sto
   vm.runInContext(await readFile(new URL('../public/app.js', import.meta.url), 'utf8'), sandbox);
   await listeners.get('#start-button:click')();
   assert.equal(element('#start-text').textContent, 'End conversation');
-  assert.equal(connection.sent[0].setup.model, 'models/gemini-3.8-live');
+  assert.equal(connection.sent[0].setup.model, 'models/gemini-4-live');
   assert.equal(connection.sent[0].setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Aoede');
   assert.deepEqual(Object.keys(connection.sent[0].setup.inputAudioTranscription), []);
   assert.deepEqual(Object.keys(connection.sent[0].setup.outputAudioTranscription), []);

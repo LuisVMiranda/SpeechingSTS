@@ -31,7 +31,7 @@ The app saves each provider's API key in Windows Credential Manager for the curr
 
 Gemini Live and OpenAI Realtime have separate protocol adapters, keys, voices, models, and editable WebSocket URLs. A custom endpoint must implement the selected adapter's live protocol; an arbitrary provider URL alone is not enough. Remote endpoints must use `wss://`; an unencrypted `ws://` endpoint is allowed only on loopback for local development. The entered key is sent to the configured endpoint, so use an address you trust. Provider access, quotas, terms, and charges apply independently.
 
-For Gemini, the default model is `gemini-3.8-live`. The app requests session resumption and tries to reconnect if the connection drops and Google supplied a resume handle. For OpenAI, the default is `gpt-realtime-2.1`; its Realtime API uses its own billing and model access. Neither adapter guarantees unlimited free use.
+For Gemini, the default model is `gemini-4-live`. Existing native settings using the former Google default are upgraded automatically; custom models and endpoints are preserved. To keep using the older model, enter `gemini-3.8-live` in settings after upgrading. The app requests session resumption and tries to reconnect if the connection drops and Google supplied a resume handle. For OpenAI, the default is `gpt-realtime-2.1`; its Realtime API uses its own billing and model access. Neither adapter guarantees unlimited free use.
 
 ## Troubleshooting
 

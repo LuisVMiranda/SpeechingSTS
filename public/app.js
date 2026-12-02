@@ -169,7 +169,7 @@ async function getToken() {
 function makeSetup(handle = '') {
   const instructions = `You are a warm and patient spoken language practice partner. Practice in ${preferences.language}. The learner is at ${preferences.level.toLowerCase()} level. Keep responses concise and natural, ask one follow-up question at a time, allow the learner time to speak, and only gently correct significant mistakes when useful. Respond in ${preferences.language}; use another language only if the learner asks for help.`;
   return { setup: {
-    model: 'models/gemini-3.8-live',
+    model: 'models/gemini-4-live',
     generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: preferences.voice } } } },
     systemInstruction: { parts: [{ text: instructions }] },
     inputAudioTranscription: {}, outputAudioTranscription: {},

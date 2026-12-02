@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 
 pub const GEMINI_URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+pub const GEMINI_MODEL: &str = "gemini-4-live";
 pub const OPENAI_URL: &str = "wss://api.openai.com/v1/realtime";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,10 +127,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            schema_version: 4,
+            schema_version: 5,
             provider: Provider::Gemini,
             gemini_url: GEMINI_URL.into(),
-            gemini_model: "gemini-3.8-live".into(),
+            gemini_model: GEMINI_MODEL.into(),
             gemini_voice: "Aoede".into(),
             openai_url: OPENAI_URL.into(),
             openai_model: "gpt-realtime-2.1".into(),
@@ -201,6 +202,21 @@ impl Settings {
             }
             data["schema_version"] = serde_json::json!(4);
         }
+        if data
+            .get("schema_version")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            < 5
+        {
+            let model = data.get("gemini_model").and_then(|v| v.as_str());
+            let endpoint = data.get("gemini_url").and_then(|v| v.as_str());
+            if matches!(model, Some("gemini-3.8-live" | "models/gemini-3.8-live"))
+                && endpoint.is_none_or(|url| url.trim() == GEMINI_URL)
+            {
+                data["gemini_model"] = serde_json::json!(GEMINI_MODEL);
+            }
+            data["schema_version"] = serde_json::json!(5);
+        }
         serde_json::from_value(data).ok()
     }
     pub fn save(&self) -> Result<(), String> {
@@ -260,6 +276,27 @@ pub const OPENAI_VOICES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrades_old_google_default_without_overwriting_custom_settings() {
+        assert_eq!(Settings::default().gemini_model, GEMINI_MODEL);
+        for model in ["gemini-3.8-live", "models/gemini-3.8-live"] {
+            let old = serde_json::json!({"schema_version": 4, "gemini_model": model, "gemini_url": GEMINI_URL, "language": "Spanish"});
+            let upgraded = Settings::from_persisted(&old.to_string()).unwrap();
+            assert_eq!(upgraded.gemini_model, GEMINI_MODEL);
+            assert_eq!(upgraded.language, "Spanish");
+            assert_eq!(upgraded.schema_version, 5);
+        }
+        for (model, endpoint, version) in [
+            ("custom-model", GEMINI_URL, 4),
+            ("gemini-3.8-live", "wss://example.com/live", 4),
+            ("gemini-3.8-live", GEMINI_URL, 5),
+        ] {
+            let data = serde_json::json!({"schema_version": version, "gemini_model": model, "gemini_url": endpoint});
+            let settings = Settings::from_persisted(&data.to_string()).unwrap();
+            assert_eq!(settings.gemini_model, model);
+            assert_eq!(settings.gemini_url, endpoint);
+        }
+    }
     #[test]
     fn serialized_settings_never_contain_an_api_key() {
         let json = serde_json::to_string(&Settings::default()).unwrap();
