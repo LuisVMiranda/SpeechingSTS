@@ -34,6 +34,121 @@ async fn next_json(
 }
 
 #[tokio::test]
+async fn gemini_screen_transport_with_push_to_talk() {
+    verify_screen_transport(InputMode::PushToTalk).await;
+}
+
+#[tokio::test]
+async fn gemini_screen_transport_with_automatic_voice_detection() {
+    verify_screen_transport(InputMode::VoiceActivated).await;
+}
+
+async fn verify_screen_transport(input_mode: InputMode) {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let jpeg = crate::screen_capture::encode(&image::RgbImage::from_pixel(
+        32,
+        24,
+        image::Rgb([3, 100, 210]),
+    ))
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        let _ = next_json(&mut socket).await;
+        socket
+            .send(Message::Text(
+                json!({"setupComplete":{}}).to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let first = next_json(&mut socket).await;
+        let video = &first["realtimeInput"]["video"];
+        assert_eq!(video["mimeType"], "image/jpeg");
+        let bytes = STANDARD.decode(video["data"].as_str().unwrap()).unwrap();
+        let decoded =
+            image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (32, 24));
+        if input_mode == InputMode::PushToTalk {
+            assert_eq!(
+                next_json(&mut socket).await["realtimeInput"],
+                json!({"activityStart":{}})
+            );
+        }
+        assert_eq!(next_json(&mut socket).await, first);
+        assert_eq!(
+            next_json(&mut socket).await["realtimeInput"],
+            json!({"text":"What is on the screen?"})
+        );
+        if input_mode == InputMode::PushToTalk {
+            assert_eq!(
+                next_json(&mut socket).await["realtimeInput"],
+                json!({"activityEnd":{}})
+            );
+        }
+        assert_eq!(next_json(&mut socket).await, first);
+        assert!(matches!(
+            socket.next().await.unwrap().unwrap(),
+            Message::Close(_)
+        ));
+    });
+    let (commands, mut rx) = mpsc::unbounded_channel();
+    let (_audio, audio_rx) = mpsc::channel(8);
+    let (events, received) = std_mpsc::channel();
+    let client = tokio::spawn(async move {
+        run_connection(
+            &ConnectionContext {
+                settings: Settings {
+                    gemini_url: format!("ws://{addr}/live"),
+                    input_mode,
+                    ..Settings::default()
+                },
+                key: "synthetic".into(),
+                history: Vec::new(),
+                audio: AudioControls::new(1.0),
+                events,
+            },
+            &mut rx,
+            audio_rx,
+        )
+        .await;
+    });
+    wait_for_ready(&received).await;
+    for (active, note) in [
+        (false, Some("Do not send")),
+        (true, None),
+        (true, Some("What is on the screen?")),
+        (true, None),
+    ] {
+        let (result, ack) = std_mpsc::channel();
+        commands
+            .send(Command::Screen(ScreenInput {
+                jpeg: jpeg.clone(),
+                note: note.map(str::to_owned),
+                active: Arc::new(AtomicBool::new(active)),
+                result,
+            }))
+            .unwrap();
+        let sent = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(sent) = ack.try_recv() {
+                    break sent;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(sent, active);
+    }
+    commands.send(Command::Stop).unwrap();
+    client.await.unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn gemini_reconnects_with_the_saved_resume_handle() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

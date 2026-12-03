@@ -175,6 +175,8 @@ pub(super) enum Icon {
     Log,
     Eye,
     Mic,
+    ScreenShare,
+    StopScreenShare,
 }
 pub(super) fn icon_button(
     ui: &mut egui::Ui,
@@ -188,6 +190,8 @@ pub(super) fn icon_button(
         Icon::Log => "Conversation log",
         Icon::Eye => "Toggle conversation text",
         Icon::Mic => "Toggle microphone",
+        Icon::ScreenShare => "Share screen",
+        Icon::StopScreenShare => "Stop sharing screen",
     };
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, language.text(label))
@@ -238,6 +242,23 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, fill: Color32, co
         Icon::Log => {
             for y in [-6.0, 0.0, 6.0] {
                 painter.line_segment([p(-7.0, y), p(7.0, y)], stroke);
+            }
+        }
+        Icon::ScreenShare | Icon::StopScreenShare => {
+            painter.rect_stroke(
+                Rect::from_center_size(p(0.0, -2.0), Vec2::new(19.0, 13.0)),
+                2.0,
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.line_segment([p(0.0, 5.0), p(0.0, 9.0)], stroke);
+            painter.line_segment([p(-4.0, 9.0), p(4.0, 9.0)], stroke);
+            if matches!(icon, Icon::StopScreenShare) {
+                painter.rect_filled(
+                    Rect::from_center_size(p(0.0, -2.0), Vec2::splat(5.0)),
+                    1.0,
+                    color,
+                );
             }
         }
         Icon::Eye => {

@@ -62,3 +62,7 @@ After setup, the service opens a regular browser tab when a graphical desktop is
 Install the current Rust toolchain and Windows build tools, then run `cargo test --locked` and `cargo build --release --locked`. The executable is produced at `target\release\speeching.exe`. Copy it to the project root to use `start.vbs` or `start.cmd`; the root executable is ignored by Git. The original browser project is preserved in `legacy-web/`.
 
 The project includes a small patched copy of `egui-winit` under `vendor/` so Windows respects the no-shadow setting on the transparent bubble window. It remains under the upstream MIT license.
+
+## Screen sharing
+
+- During a **Gemini 4 Live** conversation, click the screen icon to open a local preview of the full display. You can choose a display, drag to crop, adjust the output size, or add an optional caption in the preview. **Start sharing** sends live frames from the selected area to Gemini at up to one per second and sends your caption after the first frame. Click the highlighted screen icon to stop sharing.

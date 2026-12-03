@@ -8,6 +8,7 @@ mod history;
 mod i18n;
 mod languages;
 mod protocol;
+mod screen_capture;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

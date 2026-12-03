@@ -107,6 +107,7 @@ async fn connect(
             command = commands.recv() => match command {
                 Some(Command::Stop) | None => return Ok(None),
                 Some(Command::Mute(_) | Command::Talk(_)) => {},
+                Some(Command::Screen(frame)) => { let _ = frame.result.send(false); },
             },
         }
     }

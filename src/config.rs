@@ -158,6 +158,15 @@ impl Settings {
             Provider::OpenAi => &self.openai_url,
         }
     }
+    pub fn is_gemini_4_live(&self) -> bool {
+        self.provider == Provider::Gemini
+            && self
+                .gemini_model
+                .strip_prefix("models/")
+                .unwrap_or(&self.gemini_model)
+                == GEMINI_MODEL
+    }
+
     pub fn model(&self) -> &str {
         match self.provider {
             Provider::Gemini => &self.gemini_model,

@@ -23,6 +23,7 @@ use transcript::{format_duration, ConversationClock, SpeechIndicator, Transcript
 use windowing::WindowPlacement;
 
 pub struct App {
+    screen_share: screen_share::ScreenShare,
     settings: Settings,
     credential_store: credentials::Store,
     gemini_key: String,
@@ -138,6 +139,7 @@ impl App {
             indicator: SpeechIndicator::default(),
             cue_started: false,
             language_suggestions_open: false,
+            screen_share: Default::default(),
             language_input,
             active_input_mode: InputMode::VoiceActivated,
             talking: false,
@@ -238,6 +240,7 @@ impl App {
         self.talking = false;
     }
     fn stop(&mut self) {
+        self.screen_share.end();
         self.freeze_conversation(Instant::now());
         self.history_dirty = self.selected_chat.is_some();
         self.flush_history();
@@ -480,6 +483,7 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.screen_share.end();
         self.finish_conversation(Instant::now());
         if self.positions_dirty {
             let _ = self.window_positions.save();
@@ -501,6 +505,7 @@ mod quick_chat;
 mod settings;
 mod settings_window;
 
+mod screen_share;
 mod theme;
 mod transcript;
 mod voices;

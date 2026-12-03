@@ -6,7 +6,11 @@ use crate::{
 };
 use connection::run_connection;
 use std::{
-    sync::{atomic::Ordering, mpsc::Sender},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self as std_mpsc, Sender},
+        Arc,
+    },
     thread,
 };
 use tokio::sync::mpsc;
@@ -15,10 +19,20 @@ pub enum Command {
     Stop,
     Mute(bool),
     Talk(bool),
+    Screen(ScreenInput),
 }
+
+pub struct ScreenInput {
+    pub jpeg: Vec<u8>,
+    pub note: Option<String>,
+    pub active: Arc<AtomicBool>,
+    pub result: Sender<bool>,
+}
+
 pub struct Session {
     commands: mpsc::UnboundedSender<Command>,
     pub audio: AudioControls,
+    pub screen_supported: bool,
 }
 impl Session {
     pub fn start(
@@ -34,6 +48,7 @@ impl Session {
                 .noise_gate_enabled
                 .then_some(settings.noise_gate_db),
         );
+        let screen_supported = settings.is_gemini_4_live();
         let context = ConnectionContext {
             settings,
             key,
@@ -56,7 +71,11 @@ impl Session {
             };
             runtime.block_on(run(context, receiver));
         });
-        Self { commands, audio }
+        Self {
+            commands,
+            audio,
+            screen_supported,
+        }
     }
     pub fn mute(&self, value: bool) {
         if value {
@@ -71,6 +90,26 @@ impl Session {
     }
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
+    }
+    pub fn send_screen(
+        &self,
+        jpeg: Vec<u8>,
+        note: Option<String>,
+        active: Arc<AtomicBool>,
+    ) -> Option<std_mpsc::Receiver<bool>> {
+        if !self.screen_supported {
+            return None;
+        }
+        let (result, receiver) = std_mpsc::channel();
+        self.commands
+            .send(Command::Screen(ScreenInput {
+                jpeg,
+                note,
+                active,
+                result,
+            }))
+            .ok()?;
+        Some(receiver)
     }
 }
 impl Drop for Session {

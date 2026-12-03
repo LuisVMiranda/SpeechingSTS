@@ -11,6 +11,7 @@ cpal = "0.16"
 dirs = "6"
 eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 futures-util = { version = "0.3", features = ["sink"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 libsonic = "0.1"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
@@ -20,7 +21,7 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Time"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_Time"] }
 
 [patch.crates-io]
 egui-winit = { path = "vendor/egui-winit" }

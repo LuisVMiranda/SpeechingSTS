@@ -26,6 +26,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.settings_button(ui, lang);
+                self.screen_button(ui);
                 self.log_button(ui, lang);
                 self.minimal_button(ui, lang);
                 self.mute_button(ui, lang);
@@ -399,8 +400,10 @@ impl App {
 
     fn update_talk_input(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(false));
-        let push_to_talk =
-            self.connected && self.active_input_mode == InputMode::PushToTalk && focused;
+        let push_to_talk = self.connected
+            && self.active_input_mode == InputMode::PushToTalk
+            && focused
+            && !self.screen_share.caption_focused;
         let hold = self.talk_shortcut_held(ctx, push_to_talk);
         if push_to_talk {
             self.consume_talk_shortcut(ctx);
@@ -546,6 +549,7 @@ impl eframe::App for App {
         let colors = palette(self.settings.theme);
         self.position_initial_window(&ctx);
         self.update_events();
+        self.update_screen_share(&ctx);
         self.update_talk_input(&ctx);
         self.indicator.update(Instant::now(), self.levels().1);
         ctx.request_repaint_after(Duration::from_millis(33));
@@ -559,5 +563,6 @@ impl eframe::App for App {
         self.bubble_overlay(&ctx);
         self.settings_panel(&ctx);
         self.log_panel(&ctx);
+        self.screen_share_panel(&ctx);
     }
 }

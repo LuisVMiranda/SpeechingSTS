@@ -22,6 +22,7 @@ impl App {
         match event {
             Event::Ready => self.session_ready(),
             Event::Status(message) => {
+                self.screen_share.end();
                 self.connected = false;
                 self.status = message;
             }
@@ -69,6 +70,7 @@ impl App {
     }
 
     fn session_error(&mut self, message: String) {
+        self.screen_share.end();
         self.finish_conversation(Instant::now());
         self.error = true;
         self.connected = false;
@@ -79,6 +81,7 @@ impl App {
     }
 
     fn session_stopped(&mut self) {
+        self.screen_share.end();
         self.finish_conversation(Instant::now());
         self.session = None;
         self.receiver = None;

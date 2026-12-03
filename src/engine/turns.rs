@@ -50,12 +50,50 @@ pub(super) async fn handle_command(
         Some(Command::Talk(talking)) => {
             handle_talk(context, socket, audio_rx, state, talking).await
         }
+        Some(Command::Screen(frame)) => {
+            let sent = state.ready && send_screen(context, socket, state.talking, &frame).await;
+            let _ = frame.result.send(sent);
+        }
         Some(Command::Stop) | None => {
             let _ = socket.close(None).await;
             return true;
         }
     }
     false
+}
+
+async fn send_screen(
+    context: &ConnectionContext,
+    socket: &mut Socket,
+    talking: bool,
+    frame: &super::ScreenInput,
+) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::json;
+
+    if !context.settings.is_gemini_4_live()
+        || !frame.active.load(Ordering::Acquire)
+        || frame.jpeg.is_empty()
+    {
+        return false;
+    }
+    let note = frame.note.as_deref().filter(|text| !text.trim().is_empty());
+    let manual_turn =
+        context.settings.input_mode == InputMode::PushToTalk && !talking && note.is_some();
+    if manual_turn && !send(socket, json!({"realtimeInput":{"activityStart":{}}})).await {
+        return false;
+    }
+    let video = json!({"realtimeInput":{"video":{"mimeType":"image/jpeg","data":STANDARD.encode(&frame.jpeg)}}});
+    let mut sent = frame.active.load(Ordering::Acquire) && send(socket, video).await;
+    if let Some(note) = note {
+        sent = sent
+            && frame.active.load(Ordering::Acquire)
+            && send(socket, json!({"realtimeInput":{"text":note}})).await;
+    }
+    if manual_turn {
+        sent = send(socket, json!({"realtimeInput":{"activityEnd":{}}})).await && sent;
+    }
+    sent
 }
 
 async fn handle_mute(
