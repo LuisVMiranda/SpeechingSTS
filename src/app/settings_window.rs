@@ -31,6 +31,8 @@ impl App {
             self.settings_header(child);
             save = self.settings_actions(child);
             self.settings_content(child);
+            self.instruction_profile_confirmation(child);
+            self.plan_welcome(child);
         });
         if let Some(pos) = position {
             if self.window_positions.settings != Some(pos) {
@@ -89,8 +91,10 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             for (section, name) in [
                 (SettingsSection::Practice, "Practice"),
+                (SettingsSection::Instructions, "Instructions"),
                 (SettingsSection::Microphone, "Microphone"),
                 (SettingsSection::Provider, "Provider"),
+                (SettingsSection::Rewrite, "Rewrite"),
                 (SettingsSection::Appearance, "Appearance"),
             ] {
                 ui.selectable_value(&mut self.settings_section, section, lang.text(name));
@@ -99,11 +103,16 @@ impl App {
         if self.settings_section == previous {
             return;
         }
-        if previous == SettingsSection::Provider && !self.persist_pending_keys() {
-            self.settings_section = SettingsSection::Provider;
+        if matches!(previous, SettingsSection::Provider | SettingsSection::Rewrite)
+            && !self.persist_pending_keys()
+        {
+            self.settings_section = previous;
         }
         if self.settings_section != SettingsSection::Microphone {
             self.shortcut_capture = false;
+        }
+        if self.settings_section != SettingsSection::Instructions {
+            self.instruction_ui = Default::default();
         }
         if self.key_feedback == "Saved API key removed." {
             self.key_feedback.clear();
@@ -141,7 +150,7 @@ impl App {
                     crate::languages::canonical(self.settings.provider, &self.settings.language)
                         .is_some();
                 ui.add_enabled(
-                    valid,
+                    valid && !self.instruction_ui.naming_profile(),
                     egui::Button::new(
                         RichText::new(lang.text("Save settings"))
                             .color(Color32::WHITE)
@@ -151,17 +160,21 @@ impl App {
                     .corner_radius(7.0)
                     .min_size(Vec2::new(130.0, 36.0)),
                 )
+                .on_disabled_hover_text(if self.instruction_ui.naming_profile() {
+                    lang.text("Finish editing the profile name.")
+                } else {
+                    lang.text("Choose a supported language from the suggestions.")
+                })
                 .clicked()
             })
             .inner
     }
 
     fn settings_content(&mut self, ctx: &mut egui::Ui) {
-        let colors = palette(self.settings.theme);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(colors.paper)
+                    .fill(palette(self.settings.theme).paper)
                     .inner_margin(egui::Margin {
                         left: 20,
                         right: 20,
@@ -176,8 +189,10 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.settings_section {
                         SettingsSection::Practice => self.practice_settings(ui),
+                        SettingsSection::Instructions => self.instruction_settings(ui),
                         SettingsSection::Microphone => self.microphone_settings(ui),
                         SettingsSection::Provider => self.provider_settings(ui),
+                        SettingsSection::Rewrite => self.rewrite_settings(ui),
                         SettingsSection::Appearance => self.appearance_settings(ui),
                     });
             });

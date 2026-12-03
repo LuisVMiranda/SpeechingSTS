@@ -31,6 +31,13 @@ pub(super) fn palette(theme: Theme) -> Palette {
     }
 }
 
+impl super::App {
+    pub(super) fn window_surface(&self) -> egui::Frame {
+        let paper = palette(self.settings.theme).paper;
+        egui::Frame::new().fill(paper.gamma_multiply(self.settings.window_opacity()))
+    }
+}
+
 pub(super) fn apply_theme(ctx: &egui::Context, theme: Theme) {
     let colors = palette(theme);
     let mut style = (*ctx.global_style()).clone();

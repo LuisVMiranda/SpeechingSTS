@@ -6,22 +6,28 @@ rust-version = "1.95"
 description = "Native speech-to-speech language practice"
 
 [dependencies]
+arboard = { version = "3.7", default-features = false }
 base64 = "0.22"
 cpal = "0.16"
 dirs = "6"
-eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "=0.36.2", default-features = false, features = ["default_fonts", "glow", "accesskit", "links"] }
 futures-util = { version = "0.3", features = ["sink"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 libsonic = "0.1"
 rfd = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net", "io-util"] }
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 url = "2"
+webbrowser = "1.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_Time"] }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [patch.crates-io]
 egui-winit = { path = "vendor/egui-winit" }

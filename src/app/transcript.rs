@@ -1,4 +1,5 @@
 use super::*;
+use crate::gemini_grounding::{merge, Source};
 
 #[derive(Clone, Copy)]
 pub(super) struct ConversationClock {
@@ -41,6 +42,7 @@ pub(super) struct LogSession {
 }
 
 pub(super) struct Line {
+    pub(super) sources: Vec<Source>,
     pub(super) speaker: Speaker,
     pub(super) session: usize,
     pub(super) text: String,
@@ -50,6 +52,7 @@ pub(super) struct Line {
 }
 #[derive(Default)]
 pub(super) struct Transcript {
+    pending_sources: Vec<Source>,
     pub(super) lines: Vec<Line>,
     pub(super) sessions: Vec<LogSession>,
     pub(super) current_session: Option<usize>,
@@ -90,6 +93,10 @@ impl SpeechIndicator {
     }
 }
 impl Transcript {
+    pub(super) fn has_text(&self) -> bool {
+        self.lines.iter().any(|line| !line.text.trim().is_empty())
+    }
+
     pub(super) fn begin_session(&mut self, voice: String, now: Instant) {
         self.end_turn();
         let partner_name = self
@@ -157,6 +164,7 @@ impl Transcript {
             .or_else(|| if id.is_none() { active } else { None })
             .unwrap_or_else(|| {
                 self.lines.push(Line {
+                    sources: Vec::new(),
                     speaker,
                     session,
                     text: String::new(),
@@ -178,8 +186,19 @@ impl Transcript {
         } else {
             self.active_partner = Some(index);
             self.active_user = None;
+            merge(&mut line.sources, self.pending_sources.drain(..));
             self.update_partner_name(index, replace);
         }
+    }
+    pub(super) fn add_sources(&mut self, sources: Vec<Source>) {
+        if self.current_session.is_none() {
+            return;
+        }
+        let target = match self.active_partner {
+            Some(index) => &mut self.lines[index].sources,
+            None => &mut self.pending_sources,
+        };
+        merge(target, sources);
     }
     fn update_partner_name(&mut self, line_index: usize, completed: bool) {
         let line = &self.lines[line_index];
@@ -193,6 +212,7 @@ impl Transcript {
         }
         self.active_user = None;
         self.active_partner = None;
+        self.pending_sources.clear();
     }
     pub(super) fn clear(&mut self) {
         let active = self
@@ -231,6 +251,43 @@ impl Transcript {
             .collect::<Vec<_>>()
             .join("\n\n---\n\n")
     }
+    pub(super) fn rewrite_text(&self, language: UiLanguage) -> String {
+        use std::fmt::Write;
+        let mut text = String::new();
+        let mut previous_session = None;
+        for line in self
+            .lines
+            .iter()
+            .filter(|line| !line.text.trim().is_empty())
+        {
+            if previous_session != Some(line.session) {
+                let session = (line.session + 1).to_string();
+                let _ = writeln!(
+                    text,
+                    "{}",
+                    language.format("Conversation session {0}", &session)
+                );
+                previous_session = Some(line.session);
+            }
+            let _ = writeln!(
+                text,
+                "{}: {}",
+                self.speaker_name(line, language),
+                line.text.trim()
+            );
+            for source in &line.sources {
+                let _ = writeln!(
+                    text,
+                    "{}: {} ({})",
+                    language.text("Sources"),
+                    source.title,
+                    source.url
+                );
+            }
+            text.push('\n');
+        }
+        text
+    }
     pub(super) fn from_record(record: &ChatRecord, now: Instant) -> Self {
         let mut transcript = Self::default();
         for session in &record.sessions {
@@ -258,6 +315,7 @@ impl Transcript {
             });
             for message in &session.messages {
                 transcript.lines.push(Line {
+                    sources: Vec::new(),
                     speaker: message.speaker,
                     session: index,
                     text: message.text.clone(),

@@ -8,18 +8,17 @@ enum Choice {
 }
 
 impl App {
-    pub(super) fn quick_chat_button(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn quick_chat_button(&mut self, ui: &mut egui::Ui, available_width: f32) {
         let lang = self.settings.ui_language;
         let label = self
             .selected_chat
             .as_ref()
             .map(|chat| lang.format("Continue: {0}", chat_title(chat, lang)))
             .unwrap_or_else(|| lang.text("New conversation").to_owned());
-        // Leave room for the three existing 36px toolbar controls and their gaps.
         let width = if self.settings.minimal {
             36.0
         } else {
-            (ui.available_width() - 132.0).clamp(100.0, 215.0)
+            available_width.min(215.0)
         };
         let visible_label = if self.settings.minimal { "" } else { &label };
         let response = ui
@@ -49,6 +48,7 @@ impl App {
         if response.clicked() {
             self.quick_chat_open = !self.quick_chat_open;
             if self.quick_chat_open {
+                self.close_quick_profile();
                 self.prepare_quick_chats();
             }
         }

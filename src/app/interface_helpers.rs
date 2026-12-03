@@ -48,7 +48,7 @@ pub(super) fn wave_envelope(position: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_modifier_key, wave_envelope};
+    use super::{bubble_fill, is_modifier_key, wave_envelope, Speaker, Theme};
     use eframe::egui;
 
     #[test]
@@ -66,6 +66,15 @@ mod tests {
         assert!(!is_modifier_key(egui::Key::K));
         assert!(!is_modifier_key(egui::Key::Space));
     }
+
+    #[test]
+    fn pinned_bubble_background_is_translucent_and_fades_with_the_turn() {
+        for theme in [Theme::Light, Theme::Dark] {
+            assert_eq!(bubble_fill(theme, Speaker::User, 255, 0.56).a(), 143);
+            assert_eq!(bubble_fill(theme, Speaker::User, 128, 0.56).a(), 72);
+            assert_eq!(bubble_fill(theme, Speaker::User, 255, 1.0).a(), 255);
+        }
+    }
 }
 
 pub(super) struct BubbleStyle {
@@ -73,6 +82,7 @@ pub(super) struct BubbleStyle {
     pub now: Instant,
     pub theme: Theme,
     pub language: UiLanguage,
+    pub background_opacity: f32,
 }
 
 pub(super) fn paint_bubbles(
@@ -86,6 +96,7 @@ pub(super) fn paint_bubbles(
         now,
         theme,
         language,
+        background_opacity,
     } = style;
     let painter = ui.painter_at(rect);
     let mut y = rect.bottom() - 4.0;
@@ -125,7 +136,7 @@ pub(super) fn paint_bubbles(
             Pos2::new(rect.left() + 8.0, y - lift),
             Vec2::new(rect.width() - 16.0, height),
         );
-        let fill = bubble_fill(theme, line.speaker, alpha);
+        let fill = bubble_fill(theme, line.speaker, alpha, background_opacity);
         painter.rect_filled(bubble, 12.0, fill);
         painter.rect_stroke(
             bubble,
@@ -159,22 +170,20 @@ pub(super) fn paint_bubbles(
     }
 }
 
-fn bubble_fill(theme: Theme, speaker: Speaker, alpha: u8) -> Color32 {
+fn bubble_fill(theme: Theme, speaker: Speaker, alpha: u8, opacity: f32) -> Color32 {
     let (red, green, blue) = match (theme, speaker) {
         (Theme::Dark, Speaker::User) => (35, 57, 88),
         (Theme::Dark, Speaker::Partner) => (39, 47, 62),
         (Theme::Light, Speaker::User) => (231, 240, 254),
         (Theme::Light, Speaker::Partner) => (252, 253, 255),
     };
-    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
+    Color32::from_rgba_unmultiplied(red, green, blue, (f32::from(alpha) * opacity).round() as u8)
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
     Settings,
     Log,
-    Eye,
-    Mic,
     ScreenShare,
     StopScreenShare,
 }
@@ -188,8 +197,6 @@ pub(super) fn icon_button(
     let label = match icon {
         Icon::Settings => "Settings",
         Icon::Log => "Conversation log",
-        Icon::Eye => "Toggle conversation text",
-        Icon::Mic => "Toggle microphone",
         Icon::ScreenShare => "Share screen",
         Icon::StopScreenShare => "Stop sharing screen",
     };
@@ -203,7 +210,7 @@ pub(super) fn icon_button(
     response
 }
 
-fn icon_colors(active: bool, dark: bool, hovered: bool) -> (Color32, Color32) {
+pub(super) fn icon_colors(active: bool, dark: bool, hovered: bool) -> (Color32, Color32) {
     let fill = if active {
         BLUE
     } else if dark && hovered {
@@ -246,37 +253,16 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, fill: Color32, co
         }
         Icon::ScreenShare | Icon::StopScreenShare => {
             painter.rect_stroke(
-                Rect::from_center_size(p(0.0, -2.0), Vec2::new(19.0, 13.0)),
+                Rect::from_center_size(p(0.0, -2.0), Vec2::new(17.0, 13.0)),
                 2.0,
                 stroke,
                 StrokeKind::Inside,
             );
-            painter.line_segment([p(0.0, 5.0), p(0.0, 9.0)], stroke);
-            painter.line_segment([p(-4.0, 9.0), p(4.0, 9.0)], stroke);
+            painter.line_segment([p(0.0, 5.0), p(0.0, 8.0)], stroke);
+            painter.line_segment([p(-4.0, 8.0), p(4.0, 8.0)], stroke);
             if matches!(icon, Icon::StopScreenShare) {
-                painter.rect_filled(
-                    Rect::from_center_size(p(0.0, -2.0), Vec2::splat(5.0)),
-                    1.0,
-                    color,
-                );
+                painter.rect_filled(Rect::from_center_size(p(0.0, -2.0), Vec2::splat(5.0)), 1.0, color);
             }
-        }
-        Icon::Eye => {
-            painter.circle_stroke(c, 7.0, stroke);
-            painter.circle_filled(c, 2.0, color);
-        }
-        Icon::Mic => {
-            painter.rect_stroke(
-                Rect::from_center_size(p(0.0, -3.0), Vec2::new(7.0, 12.0)),
-                3.5,
-                stroke,
-                StrokeKind::Inside,
-            );
-            painter.line_segment([p(-8.0, 2.0), p(-6.0, 6.0)], stroke);
-            painter.line_segment([p(-6.0, 6.0), p(0.0, 8.0)], stroke);
-            painter.line_segment([p(0.0, 8.0), p(6.0, 6.0)], stroke);
-            painter.line_segment([p(6.0, 6.0), p(8.0, 2.0)], stroke);
-            painter.line_segment([p(0.0, 8.0), p(0.0, 11.0)], stroke);
         }
     }
 }

@@ -149,6 +149,108 @@ async fn verify_screen_transport(input_mode: InputMode) {
 }
 
 #[tokio::test]
+async fn searxng_lookup_reaches_native_session_with_clickable_sources() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let search_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let searxng_url = format!("http://{}", search_listener.local_addr().unwrap());
+    let search_server = tokio::spawn(async move {
+        let (stream, _) = search_listener.accept().await.unwrap();
+        let mut stream = BufReader::new(stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(stream.read_line(&mut headers).await.unwrap(), 0);
+        }
+        assert!(headers.starts_with("POST /search HTTP/1.1\r\n"));
+        let headers = headers.to_ascii_lowercase();
+        assert!(!headers.contains("x-goog-api-key"));
+        let length: usize = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        assert_eq!(body, b"q=NASA+news&format=json");
+        let body = json!({"results":[{"title":"NASA","url":"https://www.nasa.gov/news/","content":"NASA published a release."}]}).to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let live_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gemini_url = format!("ws://{}/live", live_listener.local_addr().unwrap());
+    let live_server = tokio::spawn(async move {
+        let (stream, _) = live_listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        let setup = next_json(&mut socket).await;
+        let tool = &setup["setup"]["tools"][0]["functionDeclarations"][0]["name"];
+        assert_eq!(tool, "search_current_information");
+        assert!(setup["setup"]["tools"][0].get("googleSearch").is_none());
+        for message in [
+            json!({"setupComplete":{}}),
+            json!({"toolCall":{"functionCalls":[{"name":tool,"id":"native-search","args":{"query":"NASA news"}}]}}),
+        ] {
+            socket
+                .send(Message::Text(message.to_string().into()))
+                .await
+                .unwrap();
+        }
+        let reply = next_json(&mut socket).await;
+        assert_eq!(
+            reply["toolResponse"]["functionResponses"][0]["id"],
+            "native-search"
+        );
+        assert_eq!(
+            reply["toolResponse"]["functionResponses"][0]["response"]["results"][0]["snippet"],
+            "NASA published a release."
+        );
+        let _ = socket.next().await;
+    });
+
+    let settings = Settings {
+        gemini_url,
+        google_search: true,
+        google_search_model: crate::gemini_grounding::SearchModel::Searxng,
+        searxng_url,
+        ..Default::default()
+    };
+    let (commands_tx, mut commands_rx) = mpsc::unbounded_channel();
+    let (_audio_tx, audio_rx) = mpsc::channel(4);
+    let (events, received) = std::sync::mpsc::channel();
+    let client = tokio::spawn(async move {
+        let context = ConnectionContext {
+            settings,
+            key: "synthetic-gemini-key".into(),
+            audio: AudioControls::new(1.0),
+            events,
+            history: Vec::new(),
+        };
+        run_connection(&context, &mut commands_rx, audio_rx).await;
+    });
+    wait_for_ready(&received).await;
+    let sources = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match received.try_recv() {
+                Ok(Event::Sources(sources)) => break sources,
+                Ok(Event::Error(error)) => panic!("{error}"),
+                _ => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(sources[0].url, "https://www.nasa.gov/news/");
+    commands_tx.send(Command::Stop).unwrap();
+    client.await.unwrap();
+    live_server.await.unwrap();
+    search_server.await.unwrap();
+}
+
+#[tokio::test]
 async fn gemini_reconnects_with_the_saved_resume_handle() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -544,6 +646,7 @@ async fn gemini_session_streams_audio_and_transcripts_through_a_mock_server() {
         let setup: Value =
             serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
+        assert_eq!(setup["setup"]["tools"], json!([{"googleSearch": {}}]));
         ws.send(Message::Text(
             json!({"setupComplete": {}}).to_string().into(),
         ))
@@ -555,11 +658,13 @@ async fn gemini_session_streams_audio_and_transcripts_through_a_mock_server() {
             audio["realtimeInput"]["audio"]["mimeType"],
             "audio/pcm;rate=24000"
         );
-        ws.send(Message::Text(json!({"serverContent":{"inputTranscription":{"text":"Hello"},"outputTranscription":{"text":"Hi"},"modelTurn":{"parts":[{"inlineData":{"data":"AAE=","mimeType":"audio/pcm;rate=24000"}}]},"turnComplete":true}}).to_string().into())).await.unwrap();
+        ws.send(Message::Text(json!({"serverContent":{"inputTranscription":{"text":"Hello"},"outputTranscription":{"text":"Hi"},"modelTurn":{"parts":[{"inlineData":{"data":"AAE=","mimeType":"audio/pcm;rate=24000"}}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.org/story","title":"Story"}},{"web":{"uri":"javascript:alert(1)"}},{"web":{"uri":"https://example.org/story","title":"Duplicate"}}]},"turnComplete":true}}).to_string().into())).await.unwrap();
         let _ = ws.next().await;
     });
     let mut settings = Settings::default();
     settings.gemini_url = format!("ws://{addr}/live");
+    settings.google_search = true;
+    settings.google_search_model = crate::gemini_grounding::SearchModel::BuiltIn;
     let audio = AudioControls::new(1.0);
     let (commands_tx, mut commands_rx) = mpsc::unbounded_channel();
     let (audio_tx, audio_rx) = mpsc::channel(4);
@@ -593,6 +698,15 @@ async fn gemini_session_streams_audio_and_transcripts_through_a_mock_server() {
         2
     );
     assert_eq!(audio.output.lock().unwrap().len(), 1);
+    let sources = received
+        .iter()
+        .find_map(|event| match event {
+            Event::Sources(sources) => Some(sources),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].url, "https://example.org/story");
     commands_tx.send(Command::Stop).unwrap();
     client.await.unwrap();
     server.await.unwrap();

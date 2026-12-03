@@ -7,6 +7,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 
 #[derive(Default)]
 pub(super) struct LiveState {
+    pub search: crate::gemini_grounding::SearchSession,
     pub ready: bool,
     pub handle: Option<String>,
     talking: bool,
@@ -16,9 +17,19 @@ pub(super) struct LiveState {
 }
 
 impl LiveState {
+    pub(super) fn with_search(search: crate::gemini_grounding::SearchSession) -> Self {
+        Self {
+            search,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn reset_connection(&mut self) {
         let handle = self.handle.take();
+        let mut search = std::mem::take(&mut self.search);
+        search.clear_pending();
         *self = Self {
+            search,
             handle,
             ..Self::default()
         };
@@ -31,7 +42,7 @@ pub(super) enum MessageResult {
     Disconnected(bool),
 }
 
-async fn send(socket: &mut Socket, value: serde_json::Value) -> bool {
+pub(super) async fn send(socket: &mut Socket, value: serde_json::Value) -> bool {
     socket
         .send(Message::Text(value.to_string().into()))
         .await
@@ -46,7 +57,7 @@ pub(super) async fn handle_command(
     command: Option<Command>,
 ) -> bool {
     match command {
-        Some(Command::Mute(muted)) => handle_mute(context, socket, state, muted).await,
+        Some(Command::Mute(muted)) => handle_mute(context, socket, state.ready, muted).await,
         Some(Command::Talk(talking)) => {
             handle_talk(context, socket, audio_rx, state, talking).await
         }
@@ -96,14 +107,9 @@ async fn send_screen(
     sent
 }
 
-async fn handle_mute(
-    context: &ConnectionContext,
-    socket: &mut Socket,
-    state: &LiveState,
-    muted: bool,
-) {
+async fn handle_mute(context: &ConnectionContext, socket: &mut Socket, ready: bool, muted: bool) {
     if muted
-        && state.ready
+        && ready
         && context.settings.provider == Provider::Gemini
         && context.settings.input_mode == InputMode::VoiceActivated
     {
@@ -239,6 +245,13 @@ pub(super) async fn handle_message(
     let Ok(payload) = serde_json::from_str::<serde_json::Value>(&text) else {
         return MessageResult::Continue;
     };
+    if state.ready {
+        if let Some(reply) = state.search.on_message(&payload) {
+            if !send(socket, reply).await {
+                return MessageResult::Disconnected(true);
+            }
+        }
+    }
     update_response_state(context.settings.provider, state, &payload);
     for event in protocol::parse(context.settings.provider, &payload) {
         if !handle_incoming(context, socket, state, event).await {
@@ -281,6 +294,11 @@ async fn handle_incoming(
             let _ = context.events.send(Event::TurnEnd);
         }
         Incoming::Resume(value) => state.handle = Some(value),
+        Incoming::Sources(sources) => {
+            if context.settings.google_search && context.settings.supports_google_search() {
+                let _ = context.events.send(Event::Sources(sources));
+            }
+        }
         Incoming::Transcript {
             speaker,
             text,

@@ -1,6 +1,10 @@
 use crate::i18n::UiLanguage;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 pub const GEMINI_URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 pub const GEMINI_MODEL: &str = "gemini-4-live";
@@ -24,6 +28,13 @@ pub enum Theme {
     #[default]
     Light,
     Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HudCorner {
+    BottomLeft,
+    #[default]
+    BottomRight,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,17 +117,25 @@ pub struct Settings {
     pub provider: Provider,
     pub gemini_url: String,
     pub gemini_model: String,
+    pub google_search: bool,
+    pub google_search_model: crate::gemini_grounding::SearchModel,
+    pub searxng_url: String,
     pub gemini_voice: String,
     pub openai_url: String,
     pub openai_model: String,
     pub openai_voice: String,
+    pub rewrite: crate::rewrite::Options,
     pub language: String,
     pub level: String,
     pub speed: f32,
     pub fade_seconds: f32,
     pub minimal: bool,
+    pub hud_corner: HudCorner,
+    #[serde(alias = "hud_opacity_percent")]
+    pub window_opacity_percent: u8,
     pub open_log_after_conversation: bool,
     pub instructions: String,
+    pub instruction_profiles: crate::instruction_profiles::Profiles,
     pub input_mode: InputMode,
     pub noise_gate_enabled: bool,
     pub noise_gate_db: f32,
@@ -131,17 +150,24 @@ impl Default for Settings {
             provider: Provider::Gemini,
             gemini_url: GEMINI_URL.into(),
             gemini_model: GEMINI_MODEL.into(),
+            google_search: false,
+            google_search_model: Default::default(),
+            searxng_url: String::new(),
             gemini_voice: "Aoede".into(),
             openai_url: OPENAI_URL.into(),
             openai_model: "gpt-realtime-2.1".into(),
             openai_voice: "marin".into(),
+            rewrite: Default::default(),
             language: "English".into(),
             level: "Intermediate".into(),
             speed: 1.0,
             fade_seconds: 8.0,
             minimal: false,
+            hud_corner: Default::default(),
+            window_opacity_percent: 56,
             open_log_after_conversation: false,
             instructions: String::new(),
+            instruction_profiles: Default::default(),
             input_mode: InputMode::VoiceActivated,
             noise_gate_enabled: true,
             noise_gate_db: -42.0,
@@ -152,12 +178,57 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    pub fn endpoint(&self) -> &str {
-        match self.provider {
-            Provider::Gemini => &self.gemini_url,
-            Provider::OpenAi => &self.openai_url,
-        }
+    pub fn window_opacity(&self) -> f32 {
+        f32::from(self.window_opacity_percent.clamp(15, 100)) / 100.0
     }
+    pub fn active_instructions(&self) -> &str {
+        self.instruction_profiles.text(&self.instructions)
+    }
+
+    pub fn save_instruction_profiles(&self) -> Result<(), String> {
+        let path = settings_path().ok_or("Could not locate the settings folder.")?;
+        self.save_instruction_profiles_to(&path)
+    }
+
+    fn save_instruction_profiles_to(&self, path: &Path) -> Result<(), String> {
+        let mut data: serde_json::Value = match fs::read_to_string(path) {
+            Ok(contents) => serde_json::from_str(&contents).map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                serde_json::json!({"schema_version": Settings::default().schema_version})
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let fields = data.as_object_mut().ok_or("Invalid settings file.")?;
+        fields.insert("instructions".into(), serde_json::json!(self.instructions));
+        fields.insert(
+            "instruction_profiles".into(),
+            serde_json::to_value(&self.instruction_profiles).map_err(|error| error.to_string())?,
+        );
+        let parent = path.parent().ok_or("Invalid settings path.")?;
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+        serde_json::to_writer_pretty(&mut file, &data).map_err(|error| error.to_string())?;
+        file.flush().map_err(|error| error.to_string())?;
+        file.persist(path).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn active_search_model(&self) -> Option<crate::gemini_grounding::SearchModel> {
+        (self.google_search && self.supports_google_search()).then_some(self.google_search_model)
+    }
+
+    pub fn searxng_endpoint(&self) -> Result<Option<url::Url>, &'static str> {
+        if self.active_search_model() == Some(crate::gemini_grounding::SearchModel::Searxng) {
+            return crate::gemini_grounding::searxng_endpoint(&self.searxng_url).map(Some);
+        }
+        Ok(None)
+    }
+
+    pub fn supports_google_search(&self) -> bool {
+        self.is_gemini_4_live()
+    }
+
     pub fn is_gemini_4_live(&self) -> bool {
         self.provider == Provider::Gemini
             && self
@@ -167,6 +238,12 @@ impl Settings {
                 == GEMINI_MODEL
     }
 
+    pub fn endpoint(&self) -> &str {
+        match self.provider {
+            Provider::Gemini => &self.gemini_url,
+            Provider::OpenAi => &self.openai_url,
+        }
+    }
     pub fn model(&self) -> &str {
         match self.provider {
             Provider::Gemini => &self.gemini_model,
@@ -186,6 +263,7 @@ impl Settings {
             .unwrap_or_default();
         value.speed = value.speed.clamp(0.7, 1.4);
         value.fade_seconds = value.fade_seconds.clamp(2.0, 30.0);
+        value.window_opacity_percent = value.window_opacity_percent.clamp(15, 100);
         value.noise_gate_db = value.noise_gate_db.clamp(-65.0, -20.0);
         value
     }
@@ -285,6 +363,26 @@ pub const OPENAI_VOICES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_window_opacity_keeps_the_saved_hud_preference() {
+        let old = Settings::from_persisted(r#"{"hud_opacity_percent":42}"#).unwrap();
+        assert_eq!(old.window_opacity(), 0.42);
+        let saved = serde_json::to_string(&old).unwrap();
+        assert!(saved.contains("\"window_opacity_percent\":42"));
+        assert_eq!(
+            Settings::from_persisted(&saved).unwrap().window_opacity(),
+            0.42
+        );
+        for (percent, expected) in [(0, 0.15), (15, 0.15), (100, 1.0), (120, 1.0)] {
+            let settings = Settings {
+                window_opacity_percent: percent,
+                ..Settings::default()
+            };
+            assert_eq!(settings.window_opacity(), expected);
+        }
+    }
+
     #[test]
     fn upgrades_old_google_default_without_overwriting_custom_settings() {
         assert_eq!(Settings::default().gemini_model, GEMINI_MODEL);
@@ -315,6 +413,92 @@ mod tests {
                 .unwrap()
                 .fade_seconds,
             8.0
+        );
+    }
+    #[test]
+    fn saved_roles_round_trip_without_replacing_legacy_instructions() {
+        use crate::instruction_profiles::Selection;
+
+        let mut settings = Settings::from_persisted(
+            r#"{"schema_version":5,"instructions":"Correct my pronunciation gently."}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.active_instructions(),
+            "Correct my pronunciation gently."
+        );
+        let profiles = &mut settings.instruction_profiles;
+        profiles
+            .create("Interviewer", "Ask me about my work.".into())
+            .unwrap();
+        profiles
+            .create("Guide", "Take me through a museum.".into())
+            .unwrap();
+        profiles.rename_selected("Museum guide").unwrap();
+        assert!(profiles
+            .create(" museum GUIDE ", "duplicate".into())
+            .is_err());
+        profiles.select(Selection::Saved(0));
+        *profiles.editable_text(&mut settings.instructions).unwrap() =
+            "Ask one interview question at a time.".into();
+        profiles.select(Selection::Saved(1));
+
+        let json = serde_json::to_string(&settings).unwrap();
+        let mut restored = Settings::from_persisted(&json).unwrap();
+        assert_eq!(
+            restored.instruction_profiles.selected_name(),
+            Some("Museum guide")
+        );
+        assert_eq!(restored.active_instructions(), "Take me through a museum.");
+        restored.instruction_profiles.select(Selection::Off);
+        assert_eq!(restored.active_instructions(), "");
+        restored.instruction_profiles.select(Selection::Saved(0));
+        assert_eq!(
+            restored.active_instructions(),
+            "Ask one interview question at a time."
+        );
+        restored.instruction_profiles.delete_selected();
+        assert_eq!(
+            restored.active_instructions(),
+            "Correct my pronunciation gently."
+        );
+        restored.instruction_profiles.select(Selection::Saved(0));
+        assert_eq!(restored.active_instructions(), "Take me through a museum.");
+        restored.instruction_profiles.select(Selection::Saved(99));
+        assert_eq!(
+            restored.active_instructions(),
+            "Correct my pronunciation gently."
+        );
+    }
+
+    #[test]
+    fn quick_profile_saves_only_instruction_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{"schema_version":5,"language":"Spanish","future_option":true}"#,
+        )
+        .unwrap();
+        let mut settings = Settings {
+            instructions: "Correct my pronunciation.".into(),
+            ..Settings::default()
+        };
+        settings
+            .instruction_profiles
+            .create("Interview coach", "Ask about my work.".into())
+            .unwrap();
+        settings.save_instruction_profiles_to(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let fields: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(fields["language"], "Spanish");
+        assert_eq!(fields["future_option"], true);
+        assert_eq!(fields["instructions"], "Correct my pronunciation.");
+        assert_eq!(
+            Settings::from_persisted(&saved)
+                .unwrap()
+                .active_instructions(),
+            "Ask about my work."
         );
     }
     #[test]

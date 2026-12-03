@@ -1,4 +1,5 @@
 use crate::config::{InputMode, Provider, Settings};
+use crate::gemini_grounding::{self, Source};
 use crate::history::MemoryMessage;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ pub enum Speaker {
 }
 #[derive(Debug)]
 pub enum Event {
+    Sources(Vec<Source>),
     Ready,
     Status(String),
     Error(String),
@@ -26,6 +28,7 @@ pub enum Event {
 }
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
+    Sources(Vec<Source>),
     Ready,
     Transcript {
         speaker: Speaker,
@@ -69,9 +72,10 @@ pub fn setup(settings: &Settings, handle: Option<&str>) -> Value {
 }
 pub fn setup_with_history(settings: &Settings, handle: Option<&str>, has_history: bool) -> Value {
     let mut instruction = format!("You are a warm, patient spoken language practice partner. Practice in {}. The learner is at {} level. Keep your answers concise and natural, ask one follow-up question at a time, allow the learner time to speak, and gently correct significant mistakes when useful. Speak in the practice language unless the learner asks for help. {}", settings.language, settings.level.to_lowercase(), pace_instruction(settings.speed));
-    if !settings.instructions.trim().is_empty() {
+    let additional = settings.active_instructions().trim();
+    if !additional.is_empty() {
         instruction.push_str("\n\nAdditional instructions from the learner:\n");
-        instruction.push_str(settings.instructions.trim());
+        instruction.push_str(additional);
     }
     let manual = settings.input_mode == InputMode::PushToTalk;
     match settings.provider {
@@ -81,6 +85,9 @@ pub fn setup_with_history(settings: &Settings, handle: Option<&str>, has_history
             "systemInstruction": {"parts": [{"text": instruction}]}, "inputAudioTranscription": {}, "outputAudioTranscription": {},
             "realtimeInputConfig": {"automaticActivityDetection": {"disabled": manual}},
             "contextWindowCompression": {"slidingWindow": {}}, "sessionResumption": handle.map_or(json!({}), |h| json!({"handle": h})) }});
+            if let Some(model) = settings.active_search_model() {
+                value["setup"]["tools"] = model.tools();
+            }
             if has_history && handle.is_none() {
                 value["setup"]["historyConfig"] = json!({"initialHistoryInClientContent": true});
             }
@@ -193,6 +200,10 @@ fn parse_gemini_content(content: &Value, result: &mut Vec<Incoming>) {
         }
     }
     parse_gemini_audio(content, result);
+    let sources = gemini_grounding::sources(content);
+    if !sources.is_empty() {
+        result.push(Incoming::Sources(sources));
+    }
     if content.get("generationComplete").and_then(Value::as_bool) == Some(true) {
         result.push(Incoming::AudioEnd);
     }
@@ -297,6 +308,35 @@ fn add_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_live_session_uses_only_the_selected_role() {
+        use crate::instruction_profiles::Selection;
+
+        for (provider, pointer) in [
+            (Provider::Gemini, "/setup/systemInstruction/parts/0/text"),
+            (Provider::OpenAi, "/session/instructions"),
+        ] {
+            let mut settings = Settings {
+                provider,
+                instructions: "Personal pronunciation practice.".into(),
+                ..Settings::default()
+            };
+            settings.instruction_profiles.create("Interviewer", "Run a mock interview.".into()).unwrap();
+            settings.instruction_profiles.create("Guide", "Describe local landmarks.".into()).unwrap();
+            let current = setup_with_history(&settings, None, true);
+            let text = current.pointer(pointer).and_then(Value::as_str).unwrap();
+            assert!(text.contains("Describe local landmarks."));
+            assert!(!text.contains("Run a mock interview."));
+            assert!(!text.contains("Personal pronunciation practice."));
+
+            settings.instruction_profiles.select(Selection::Off);
+            let current = setup_with_history(&settings, None, false);
+            let text = current.pointer(pointer).and_then(Value::as_str).unwrap();
+            assert!(text.contains("spoken language practice partner"));
+            assert!(!text.contains("Additional instructions"));
+        }
+    }
     #[test]
     fn gemini_setup_requests_voice_and_both_transcripts() {
         let setup = setup(&Settings::default(), None);

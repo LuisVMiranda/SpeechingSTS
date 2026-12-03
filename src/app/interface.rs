@@ -11,9 +11,17 @@ impl App {
         let colors = palette(self.settings.theme);
         let lang = self.settings.ui_language;
         ui.horizontal(|ui| {
+            let action_count = if self.connected { 5.0 } else { 4.0 }
+                + if self.screen_button_visible() {
+                    1.0
+                } else {
+                    0.0
+                };
+            let actions_width = action_count * (log_icons::SIZE + ui.spacing().item_spacing.x);
+            let title_width = (ui.available_width() - actions_width).max(log_icons::SIZE);
             if self.session.is_none() {
-                self.quick_chat_button(ui);
-            } else if !self.settings.minimal {
+                self.quick_chat_button(ui, title_width);
+            } else if !self.settings.minimal && title_width >= 74.0 {
                 ui.label(
                     RichText::new("speeching")
                         .strong()
@@ -26,9 +34,10 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.settings_button(ui, lang);
-                self.screen_button(ui);
+                self.quick_profile_button(ui, Settings::save_instruction_profiles);
                 self.log_button(ui, lang);
-                self.minimal_button(ui, lang);
+                self.pin_button(ui);
+                self.screen_button(ui);
                 self.mute_button(ui, lang);
             });
         });
@@ -53,7 +62,7 @@ impl App {
         }
     }
 
-    fn log_button(&mut self, ui: &mut egui::Ui, lang: UiLanguage) {
+    pub(super) fn log_button(&mut self, ui: &mut egui::Ui, lang: UiLanguage) {
         let hint = if self.log_open {
             "Close conversation log"
         } else {
@@ -74,38 +83,16 @@ impl App {
         }
     }
 
-    fn minimal_button(&mut self, ui: &mut egui::Ui, lang: UiLanguage) {
-        let hint = if self.settings.minimal {
-            "Show bubbles"
-        } else {
-            "Hide conversation text"
-        };
-        if !icon_button(ui, Icon::Eye, self.settings.minimal, lang)
-            .on_hover_text(lang.text(hint))
-            .clicked()
-        {
-            return;
-        }
-        self.settings.minimal = !self.settings.minimal;
-        if let Err(error) = self.settings.save() {
-            self.status = format!("Could not save settings: {error}");
-            self.error = true;
-        }
-    }
-
-    fn mute_button(&mut self, ui: &mut egui::Ui, lang: UiLanguage) {
+    pub(super) fn mute_button(&mut self, ui: &mut egui::Ui, lang: UiLanguage) {
         if !self.connected {
             return;
         }
-        let hint = if self.muted {
-            "Unmute microphone"
+        let icon = if self.muted {
+            log_icons::LogIcon::UnmuteMicrophone
         } else {
-            "Mute microphone"
+            log_icons::LogIcon::MuteMicrophone
         };
-        if !icon_button(ui, Icon::Mic, self.muted, lang)
-            .on_hover_text(lang.text(hint))
-            .clicked()
-        {
+        if !icon.button(ui, lang, true).clicked() {
             return;
         }
         self.muted = !self.muted;
@@ -192,14 +179,21 @@ impl App {
             [center + Vec2::new(0.0, 16.0), center + Vec2::new(0.0, 23.0)],
             line,
         );
-        if response.clicked() && !self.stopping {
-            if active {
-                self.stop();
-            } else {
-                self.start();
-            }
+        if response.clicked() {
+            self.toggle_conversation();
         }
         response.on_hover_text(label);
+    }
+
+    pub(super) fn toggle_conversation(&mut self) {
+        if self.stopping {
+            return;
+        }
+        if self.session.is_some() {
+            self.stop();
+        } else {
+            self.start();
+        }
     }
 
     fn waveform(&self, ui: &mut egui::Ui, height: f32) {
@@ -318,7 +312,7 @@ impl App {
     }
 
     fn bubble_overlay(&self, ctx: &egui::Context) {
-        if self.settings.minimal {
+        if self.settings.minimal && !self.hud.pinned {
             return;
         }
         let now = Instant::now();
@@ -333,11 +327,13 @@ impl App {
         if viewport.minimized == Some(true) {
             return;
         }
-        let Some(root) = viewport.outer_rect else {
+        let Some(root) = self.hud.bounds.or(viewport.outer_rect) else {
             return;
         };
         let overlay_height = 250.0;
-        let top = if root.top() >= 0.0 {
+        let top = if self.hud.pinned {
+            root.top() - overlay_height
+        } else if root.top() >= 0.0 {
             (root.top() - overlay_height).max(0.0)
         } else {
             root.top() - overlay_height
@@ -371,6 +367,7 @@ impl App {
                                 now,
                                 theme: self.settings.theme,
                                 language: self.settings.ui_language,
+                                background_opacity: self.settings.window_opacity(),
                             },
                         );
                     });
@@ -400,13 +397,29 @@ impl App {
 
     fn update_talk_input(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(false));
-        let push_to_talk = self.connected
-            && self.active_input_mode == InputMode::PushToTalk
-            && focused
+        let push_to_talk = self.connected && self.active_input_mode == InputMode::PushToTalk;
+        let armed = push_to_talk
+            && !self.muted
+            && !self.stopping
+            && !self.shortcut_capture
             && !self.screen_share.caption_focused;
-        let hold = self.talk_shortcut_held(ctx, push_to_talk);
-        if push_to_talk {
-            self.consume_talk_shortcut(ctx);
+        let pinned = self.hud.pinned;
+        let shortcut = &self.active_shortcut;
+        let pinned_hold = self
+            .hud
+            .hotkey
+            .update((pinned && armed).then_some(shortcut));
+        let hold = if pinned {
+            pinned_hold
+        } else {
+            armed
+                && focused
+                && ctx.input(|input| {
+                    input.key_down(shortcut.key()) && shortcut.matches(input.modifiers)
+                })
+        };
+        if push_to_talk && focused && !self.shortcut_capture {
+            Self::consume_talk_shortcut(ctx, shortcut);
         }
         if hold == self.talking {
             return;
@@ -424,19 +437,10 @@ impl App {
         }
     }
 
-    fn talk_shortcut_held(&self, ctx: &egui::Context, push_to_talk: bool) -> bool {
-        push_to_talk
-            && !self.muted
-            && ctx.input(|input| {
-                input.key_down(self.active_shortcut.key())
-                    && self.active_shortcut.matches(input.modifiers)
-            })
-    }
-
-    fn consume_talk_shortcut(&self, ctx: &egui::Context) {
+    fn consume_talk_shortcut(ctx: &egui::Context, shortcut: &Shortcut) {
         // The shortcut belongs to the microphone, not a focused button.
         ctx.input_mut(|input| input.events.retain(|event| {
-            !matches!(event, egui::Event::Key { key, modifiers, .. } if *key == self.active_shortcut.key() && self.active_shortcut.matches(*modifiers))
+            !matches!(event, egui::Event::Key { key, modifiers, .. } if *key == shortcut.key() && shortcut.matches(*modifiers))
         }));
     }
 
@@ -449,6 +453,9 @@ impl App {
         self.microphone(ui, circle_size);
         if !self.settings.minimal {
             ui.vertical_centered(|ui| {
+                if self.screen_share.sharing() {
+                    ui.label(RichText::new(lang.text("Sharing screen")).size(11.0).strong());
+                }
                 ui.label(
                     RichText::new(self.status_label(lang))
                         .size(13.0)
@@ -484,7 +491,7 @@ impl App {
         self.waveform(ui, wave_height);
     }
 
-    fn status_label(&self, lang: UiLanguage) -> String {
+    pub(super) fn status_label(&self, lang: UiLanguage) -> String {
         if self.error || !self.connected {
             lang.message(&self.status)
         } else if self.muted {
@@ -540,26 +547,34 @@ impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
     }
-    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = root_ui.ctx().clone();
         if self.applied_theme != self.settings.theme {
             self.applied_theme = self.settings.theme;
             apply_theme(&ctx, self.applied_theme);
         }
-        let colors = palette(self.settings.theme);
         self.position_initial_window(&ctx);
+        self.hud.sync(&ctx, frame, self.settings.hud_corner);
         self.update_events();
         self.update_screen_share(&ctx);
+        self.poll_rewrite();
         self.update_talk_input(&ctx);
         self.indicator.update(Instant::now(), self.levels().1);
         ctx.request_repaint_after(Duration::from_millis(33));
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(colors.paper)
-                    .inner_margin(egui::Margin::same(19)),
-            )
-            .show(root_ui, |ui| self.main_content(ui));
+        let surface = self.window_surface();
+        if self.hud.pinned {
+            egui::CentralPanel::default()
+                .frame(
+                    surface
+                        .corner_radius(12)
+                        .inner_margin(egui::Margin::symmetric(8, 9)),
+                )
+                .show(root_ui, |ui| self.hud_content(ui));
+        } else {
+            egui::CentralPanel::default()
+                .frame(surface.inner_margin(egui::Margin::same(19)))
+                .show(root_ui, |ui| self.main_content(ui));
+        }
         self.bubble_overlay(&ctx);
         self.settings_panel(&ctx);
         self.log_panel(&ctx);

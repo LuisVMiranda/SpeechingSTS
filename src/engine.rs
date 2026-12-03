@@ -91,6 +91,7 @@ impl Session {
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }
+
     pub fn send_screen(
         &self,
         jpeg: Vec<u8>,

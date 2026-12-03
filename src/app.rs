@@ -23,7 +23,6 @@ use transcript::{format_duration, ConversationClock, SpeechIndicator, Transcript
 use windowing::WindowPlacement;
 
 pub struct App {
-    screen_share: screen_share::ScreenShare,
     settings: Settings,
     credential_store: credentials::Store,
     gemini_key: String,
@@ -42,9 +41,13 @@ pub struct App {
     muted: bool,
     settings_open: bool,
     settings_section: SettingsSection,
+    instruction_ui: instruction_settings::InstructionUi,
     log_open: bool,
     log_feedback: String,
+    rewrite: conversation_rewrite::RewriteUi,
     initial_positioned: bool,
+    hud: hud::Hud,
+    screen_share: screen_share::ScreenShare,
     indicator: SpeechIndicator,
     cue_started: bool,
     language_suggestions_open: bool,
@@ -69,6 +72,7 @@ pub struct App {
     library_warning: String,
     conversation_view: ConversationView,
     quick_chat_open: bool,
+    quick_profile: quick_profile::QuickProfile,
     quick_chat_query: String,
     history_dirty: bool,
     history_last_saved: Instant,
@@ -84,8 +88,10 @@ pub struct App {
 enum SettingsSection {
     #[default]
     Practice,
+    Instructions,
     Microphone,
     Provider,
+    Rewrite,
     Appearance,
 }
 
@@ -133,13 +139,16 @@ impl App {
             muted: false,
             settings_open: false,
             settings_section: SettingsSection::Practice,
+            instruction_ui: Default::default(),
             log_open: false,
             log_feedback: String::new(),
+            rewrite: conversation_rewrite::RewriteUi::default(),
             initial_positioned: false,
+            hud: Default::default(),
+            screen_share: Default::default(),
             indicator: SpeechIndicator::default(),
             cue_started: false,
             language_suggestions_open: false,
-            screen_share: Default::default(),
             language_input,
             active_input_mode: InputMode::VoiceActivated,
             talking: false,
@@ -161,6 +170,7 @@ impl App {
             library_warning: String::new(),
             conversation_view: ConversationView::load(),
             quick_chat_open: false,
+            quick_profile: Default::default(),
             quick_chat_query: String::new(),
             history_dirty: false,
             history_last_saved: Instant::now(),
@@ -183,6 +193,13 @@ impl App {
             return;
         };
         self.settings.language = language.to_owned();
+        if let Err(error) = self.settings.searxng_endpoint() {
+            self.status = error.into();
+            self.error = true;
+            self.settings_open = true;
+            self.settings_section = SettingsSection::Provider;
+            return;
+        }
         self.active_input_mode = self.settings.input_mode;
         self.active_shortcut = self.settings.push_to_talk_shortcut.clone();
         if !self.persist_pending_keys() {
@@ -399,6 +416,7 @@ impl App {
             return;
         }
         self.settings_open = false;
+        self.instruction_ui = Default::default();
         self.settings_placement.reset();
         self.shortcut_capture = false;
         self.save_positions();
@@ -491,21 +509,27 @@ impl Drop for App {
     }
 }
 
+mod conversation_rewrite;
 mod date_time;
 mod events;
+mod hud;
+mod hud_hotkey;
 mod interface;
 mod interface_helpers;
+mod instruction_settings;
 mod library_search;
 mod library_ui;
 mod library_view;
 mod log;
+mod log_icons;
 mod microphone_art;
 mod partner_name;
 mod quick_chat;
+mod quick_profile;
+mod screen_share;
 mod settings;
 mod settings_window;
 
-mod screen_share;
 mod theme;
 mod transcript;
 mod voices;

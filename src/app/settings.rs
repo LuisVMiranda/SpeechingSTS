@@ -78,23 +78,9 @@ impl App {
             .color(colors.muted),
         );
         ui.add_space(12.0);
-        ui.label(RichText::new(lang.text("Your instructions")).strong());
-        ui.add(
-            egui::TextEdit::multiline(&mut self.settings.instructions)
-                .desired_rows(4)
-                .desired_width(f32::INFINITY)
-                .hint_text(
-                    lang.text("e.g. Correct my mistakes gently and ask about everyday life"),
-                ),
-        );
-        ui.label(
-            RichText::new(
-                lang.text("Added to the partner's system instructions for the next conversation."),
-            )
-            .size(12.0)
-            .color(colors.muted),
-        );
-        ui.add_space(8.0);
+        if ui.link(lang.text("Instruction profiles")).clicked() {
+            self.settings_section = SettingsSection::Instructions;
+        }
         ui.label(
             RichText::new(lang.text(
                 "Provider, language, voice and pace changes apply to the next conversation.",
@@ -143,6 +129,16 @@ impl App {
                 .size(12.0)
                 .color(colors.muted),
             );
+            if !self.shortcut_capture {
+                let shortcut = self.settings.push_to_talk_shortcut.label_in(lang);
+                ui.label(
+                    RichText::new(
+                        lang.format("When pinned, hold {0} even in another app.", &shortcut),
+                    )
+                    .size(12.0)
+                    .color(colors.muted),
+                );
+            }
         } else {
             self.shortcut_capture = false;
             ui.label(
@@ -175,8 +171,90 @@ impl App {
 
     pub(super) fn provider_settings(&mut self, ui: &mut egui::Ui) {
         self.provider_selection(ui);
-        self.provider_key(ui);
+        if self.settings.supports_google_search() {
+            self.web_search_setting(ui);
+        }
+        self.provider_key(ui, self.settings.provider);
         self.provider_endpoint(ui);
+    }
+
+    fn web_search_setting(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.ui_language;
+        ui.checkbox(
+            &mut self.settings.google_search,
+            RichText::new(lang.text("Web search")).strong(),
+        );
+        ui.label(
+            RichText::new(
+                lang.text("Let Gemini look up current information in your next conversation."),
+            )
+            .size(12.0)
+            .color(palette(self.settings.theme).muted),
+        );
+        if self.settings.google_search {
+            use crate::gemini_grounding::SearchModel;
+            ui.add_space(8.0);
+            ui.label(RichText::new(lang.text("Search provider")).strong());
+            egui::ComboBox::from_id_salt("google-search-model")
+                .selected_text(match self.settings.google_search_model {
+                    SearchModel::BuiltIn => lang.text("Gemini 4 Live (built-in)"),
+                    SearchModel::FlashLite => "Gemini 2.5 Flash-Lite",
+                    SearchModel::Searxng => "SearXNG",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.settings.google_search_model,
+                        SearchModel::FlashLite,
+                        "Gemini 2.5 Flash-Lite",
+                    );
+                    ui.selectable_value(
+                        &mut self.settings.google_search_model,
+                        SearchModel::BuiltIn,
+                        lang.text("Gemini 4 Live (built-in)"),
+                    );
+                    ui.selectable_value(
+                        &mut self.settings.google_search_model,
+                        SearchModel::Searxng,
+                        "SearXNG",
+                    );
+                });
+            if self.settings.google_search_model == SearchModel::FlashLite {
+                ui.label(
+                    RichText::new(
+                        lang.text("For no-cost lookups, use an eligible free-tier Gemini API project with prior Gemini 2.5 usage."),
+                    )
+                    .size(12.0)
+                    .color(palette(self.settings.theme).muted),
+                );
+            } else if self.settings.google_search_model == SearchModel::Searxng {
+                self.searxng_settings(ui);
+            }
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
+    }
+
+    fn searxng_settings(&mut self, ui: &mut egui::Ui) {
+        let lang = self.settings.ui_language;
+        ui.add_space(8.0);
+        ui.label(RichText::new(lang.text("SearXNG URL")).strong());
+        ui.add(
+            egui::TextEdit::singleline(&mut self.settings.searxng_url)
+                .desired_width(f32::INFINITY)
+                .hint_text("https://search.example.org")
+                .char_limit(2048),
+        );
+        let colors = palette(self.settings.theme);
+        ui.label(
+            RichText::new(lang.text("Use a trusted SearXNG instance with JSON results enabled. Your search queries are sent to that instance."))
+                .size(12.0).color(colors.muted),
+        );
+        if !self.settings.searxng_url.trim().is_empty() {
+            if let Err(error) = self.settings.searxng_endpoint() {
+                ui.label(RichText::new(lang.text(error)).size(12.0));
+            }
+        }
     }
 
     fn provider_selection(&mut self, ui: &mut egui::Ui) {
@@ -197,8 +275,7 @@ impl App {
         ui.add_space(12.0);
     }
 
-    fn provider_key(&mut self, ui: &mut egui::Ui) {
-        let provider = self.settings.provider;
+    pub(super) fn provider_key(&mut self, ui: &mut egui::Ui, provider: Provider) {
         let saved = match provider {
             Provider::Gemini => self.gemini_key_saved,
             Provider::OpenAi => self.openai_key_saved,
@@ -323,12 +400,32 @@ impl App {
         ui.add_space(16.0);
         ui.checkbox(
             &mut self.settings.minimal,
-            lang.text("Hide conversation text"),
+            lang.text("Hide text in the expanded window"),
         );
         ui.checkbox(
             &mut self.settings.open_log_after_conversation,
             lang.text("Open conversation log when a conversation ends"),
         );
+        ui.horizontal_wrapped(|ui| {
+            use crate::config::HudCorner;
+            ui.label(lang.text("Pinned corner"));
+            ui.selectable_value(
+                &mut self.settings.hud_corner,
+                HudCorner::BottomLeft,
+                lang.text("Bottom left"),
+            );
+            ui.selectable_value(
+                &mut self.settings.hud_corner,
+                HudCorner::BottomRight,
+                lang.text("Bottom right"),
+            );
+        });
+        ui.add(
+            egui::Slider::new(&mut self.settings.window_opacity_percent, 15..=100)
+                .text(lang.text("Window opacity"))
+                .suffix("%"),
+        )
+        .on_hover_text(lang.text("Applies to the main window, pinned HUD, and chat bubbles."));
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::Slider::new(&mut self.settings.fade_seconds, 2.0..=30.0)

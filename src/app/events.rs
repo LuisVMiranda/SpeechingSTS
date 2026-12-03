@@ -2,14 +2,7 @@ use super::*;
 
 impl App {
     pub(super) fn update_events(&mut self) {
-        let events: Vec<Event> = self
-            .receiver
-            .as_ref()
-            .map(|rx| rx.try_iter().collect())
-            .unwrap_or_default();
-        for event in events {
-            self.handle_event(event);
-        }
+        self.drain_events();
         if self.history_dirty && self.history_last_saved.elapsed() >= Duration::from_secs(1) {
             self.flush_history();
         } else if self.connected && self.history_last_saved.elapsed() >= Duration::from_secs(10) {
@@ -18,8 +11,20 @@ impl App {
         }
     }
 
+    pub(super) fn drain_events(&mut self) {
+        let events: Vec<Event> = self
+            .receiver
+            .as_ref()
+            .map(|rx| rx.try_iter().collect())
+            .unwrap_or_default();
+        for event in events {
+            self.handle_event(event);
+        }
+    }
+
     fn handle_event(&mut self, event: Event) {
         match event {
+            Event::Sources(sources) => self.transcript.add_sources(sources),
             Event::Ready => self.session_ready(),
             Event::Status(message) => {
                 self.screen_share.end();

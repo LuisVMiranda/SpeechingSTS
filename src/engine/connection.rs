@@ -1,5 +1,6 @@
-use super::turns::{handle_chunk, handle_command, handle_message, LiveState, MessageResult};
+use super::turns::{handle_chunk, handle_command, handle_message, send, LiveState, MessageResult};
 use super::{protocol, Command, ConnectionContext, Event, Provider};
+use crate::gemini_grounding::{SearchReply, SearchSession};
 use futures_util::{SinkExt, StreamExt};
 use std::{pin::Pin, time::Duration};
 use tokio::{net::TcpStream, sync::mpsc};
@@ -44,7 +45,20 @@ pub(super) async fn run_connection(
             return;
         }
     };
-    let mut state = LiveState::default();
+    let search = context.settings.searxng_endpoint().and_then(|endpoint| {
+        SearchSession::new(
+            context.settings.active_search_model(),
+            &context.key,
+            endpoint,
+        )
+    });
+    let mut state = match search {
+        Ok(search) => LiveState::with_search(search),
+        Err(error) => {
+            context.error(error);
+            return;
+        }
+    };
     let mut reconnects = 0;
     loop {
         let mut socket = match connect(context, &url, commands).await {
@@ -52,7 +66,7 @@ pub(super) async fn run_connection(
             Ok(None) | Err(()) => break,
         };
         state.reset_connection();
-        if !configure(context, &mut socket, &state).await {
+        if !configure(context, &mut socket, state.handle.as_deref()).await {
             break;
         }
         let exit = drive(context, &mut socket, commands, &mut audio_rx, &mut state).await;
@@ -113,12 +127,9 @@ async fn connect(
     }
 }
 
-async fn configure(context: &ConnectionContext, socket: &mut Socket, state: &LiveState) -> bool {
-    let setup = protocol::setup_with_history(
-        &context.settings,
-        state.handle.as_deref(),
-        !context.history.is_empty(),
-    );
+async fn configure(context: &ConnectionContext, socket: &mut Socket, handle: Option<&str>) -> bool {
+    let setup =
+        protocol::setup_with_history(&context.settings, handle, !context.history.is_empty());
     if socket
         .send(Message::Text(setup.to_string().into()))
         .await
@@ -166,12 +177,21 @@ async fn select_once(
         command = io.commands.recv() => {
             handle_command(context, io.socket, io.audio_rx, state, command).await.then_some(Exit::Stop)
         },
-        chunk = io.audio_rx.recv(), if !io.audio_rx.is_closed() || !io.audio_rx.is_empty() => {
-            (!forward_chunk(context, io.socket, state, chunk).await).then_some(Exit::Disconnected(false))
-        },
         message = io.socket.next() => {
             message_exit(handle_message(context, io.socket, state, message).await)
         }
+        SearchReply { message, sources } = state.search.next() => {
+            if !send(io.socket, message).await {
+                return Some(Exit::Disconnected(true));
+            }
+            if !sources.is_empty() {
+                let _ = context.events.send(Event::Sources(sources));
+            }
+            None
+        }
+        chunk = io.audio_rx.recv(), if !io.audio_rx.is_closed() || !io.audio_rx.is_empty() => {
+            (!forward_chunk(context, io.socket, state, chunk).await).then_some(Exit::Disconnected(false))
+        },
     }
 }
 
